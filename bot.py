@@ -151,6 +151,8 @@ async def on_ready():
 
 
 @bot.tree.command(name="debt", description="View the current debt status")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @is_allowed_user()
 async def view_debt(interaction: discord.Interaction):
     """Display the current debt status."""
@@ -185,6 +187,8 @@ async def view_debt(interaction: discord.Interaction):
 
 
 @bot.tree.command(name="owe", description="Add to your debt")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(amount="Amount to add (supports math like 1.5+2.5 or 3*6)")
 @is_allowed_user()
 async def add_owe(interaction: discord.Interaction, amount: str):
@@ -227,6 +231,8 @@ async def add_owe(interaction: discord.Interaction, amount: str):
 
 
 @bot.tree.command(name="clear_debt", description="Clear all debts")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @is_allowed_user()
 async def clear_debt(interaction: discord.Interaction):
     """Clear all debts."""
@@ -243,6 +249,8 @@ async def clear_debt(interaction: discord.Interaction):
 
 
 @bot.tree.command(name="set_debt", description="Set a user's debt to a specific amount")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(
     user="The user who owes money",
     amount="The amount they owe (supports math expressions)"
