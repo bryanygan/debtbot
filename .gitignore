@@ -1,0 +1,17 @@
+# Environment files
+.env
+
+# Data files
+debt_data.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+venv/
+.venv/
+
+# IDE
+.vscode/
+.idea/
