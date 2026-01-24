@@ -1,14 +1,13 @@
 # DebtBot
 
-A simple Discord bot for tracking debt between two friends. Works in DMs and supports math expressions.
+A simple Discord bot for tracking debt between two friends. Works directly in your DMs with each other using Discord's User-Installable Apps feature.
 
 ## Features
 
-- **View debt** - See who owes who at a glance
-- **Add to debt** - Track expenses as they happen with `/owe`
+- **Net balance tracking** - Single running total, not separate debts
+- **Use in DMs** - Works in your DM conversation with your friend
 - **Math support** - Use expressions like `1.5+2.5+(3*6)` directly in commands
-- **Set debt** - Override the current balance when needed
-- **Clear debt** - Reset everything when you settle up
+- **Automatic offsetting** - When you owe money, it reduces what they owe you
 - **Persistent storage** - Data survives restarts and redeployments
 
 ## Commands
@@ -16,35 +15,60 @@ A simple Discord bot for tracking debt between two friends. Works in DMs and sup
 | Command | Description | Example |
 |---------|-------------|---------|
 | `/debt` | View current debt status | `/debt` |
-| `/owe` | Add to your debt | `/owe 15` or `/owe 5.5+10+(2*3)` |
+| `/owe` | Add to your debt (offsets theirs) | `/owe 15` or `/owe 5.5+10+(2*3)` |
 | `/set_debt` | Set a user's debt to a specific amount | `/set_debt user:@friend amount:50` |
-| `/clear_debt` | Reset all debts to $0 | `/clear_debt` |
+| `/clear_debt` | Reset debt to $0 | `/clear_debt` |
+
+## How It Works
+
+The bot tracks a **single net balance** between you and your friend:
+
+| Scenario | Result |
+|----------|--------|
+| Mav owes $74.74, then you `/owe 1.50` | Mav now owes $73.24 |
+| You owe $20, then you `/owe 5` | You now owe $25 |
+| Mav owes $10, then you `/owe 15` | You now owe $5 |
+
+- `/owe` always adds to **your** debt, which offsets theirs
+- `/set_debt @user 50` sets that user to owe $50
+- `/debt` shows one clean line: who owes whom
 
 ## Setup
 
-### 1. Discord Bot Configuration
+### 1. Discord Developer Portal
 
 1. Go to the [Discord Developer Portal](https://discord.com/developers/applications)
 2. Create a new application or select your existing one
 3. Go to the **Bot** tab:
    - Copy your bot token (keep it secret!)
    - Disable "Public Bot" if you want it private
-4. Go to **OAuth2 > URL Generator**:
-   - Select scopes: `bot`, `applications.commands`
-   - Select permissions: `Send Messages`, `Use Slash Commands`, `Embed Links`
-5. Use the generated URL to invite the bot to a server
+4. Go to **Installation** in the left sidebar:
+   - Enable **User Install** under Installation Contexts
+   - Set Install Link to **Discord Provided Link**
+   - Under Default Install Settings > User Install, add scope: `applications.commands`
+5. Copy the install link for later
 
 ### 2. Configure Allowed Users
 
-Edit `bot.py` and update the `ALLOWED_USER_IDS` set with your Discord user IDs:
+Edit `bot.py` and update the `ALLOWED_USER_IDS` list with your Discord user IDs:
 
 ```python
-ALLOWED_USER_IDS = {123456789, 987654321}  # Replace with actual user IDs
+ALLOWED_USER_IDS = [123456789, 987654321]  # Replace with actual user IDs
 ```
 
 To find a user ID: Enable Developer Mode in Discord settings, then right-click a user and select "Copy User ID".
 
-### 3. Local Development
+### 3. Install the App
+
+**Both you and your friend need to do this:**
+
+1. Open the install link from step 1
+2. Select **"Add to My Apps"** (not "Add to Server")
+3. Authorize it
+
+Once both users have installed the app, you can use `/debt`, `/owe`, etc. directly in your DM conversation with each other.
+
+### 4. Local Development
 
 ```bash
 # Clone the repo
@@ -77,13 +101,6 @@ python bot.py
 5. Deploy - Railway will automatically detect the Python app
 
 The bot uses a JSON file for storage which persists between deployments on Railway.
-
-## How It Works
-
-- When you use `/owe 10`, it adds $10 to **your** debt
-- The `/debt` command shows an embed with who owes who
-- Math expressions are safely evaluated (no code injection possible)
-- Data is stored in `debt_data.json` and auto-saved after every change
 
 ## Project Structure
 
