@@ -6,6 +6,7 @@ import os
 import ast
 import operator
 import re
+from datetime import datetime, timedelta, timezone
 
 # Configuration
 TOKEN = os.getenv("DISCORD_BOT_TOKEN")
@@ -65,7 +66,7 @@ def safe_eval_math(expr: str) -> float:
 
 class DebtTracker:
     """
-    Handles debt data persistence with net balance tracking.
+    Handles debt data persistence with net balance tracking and transaction history.
 
     Stores a single balance: positive means ALLOWED_USER_IDS[0] owes [1],
     negative means [1] owes [0].
@@ -77,22 +78,59 @@ class DebtTracker:
 
     def _load(self) -> dict:
         """Load debt data from file."""
+        default_data = {"balance": 0.0, "history": []}
         if os.path.exists(self.filepath):
             try:
                 with open(self.filepath, 'r') as f:
                     data = json.load(f)
                     # Migrate old format if needed
                     if "debts" in data and "balance" not in data:
-                        return {"balance": 0.0}
+                        return default_data
+                    # Ensure history exists
+                    if "history" not in data:
+                        data["history"] = []
                     return data
             except (json.JSONDecodeError, IOError):
-                return {"balance": 0.0}
-        return {"balance": 0.0}
+                return default_data
+        return default_data
 
     def _save(self):
         """Save debt data to file."""
         with open(self.filepath, 'w') as f:
             json.dump(self.data, f, indent=2)
+
+    def _add_history(self, action: str, user_id: int, amount: float, new_balance: float, note: str = ""):
+        """Add a transaction to history."""
+        transaction = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "action": action,
+            "user_id": user_id,
+            "amount": amount,
+            "balance_after": new_balance,
+            "note": note
+        }
+        self.data.setdefault("history", []).append(transaction)
+
+    def get_history(self, count: int | None = None, days: int | None = None) -> list:
+        """
+        Get transaction history.
+        - count: return last N transactions
+        - days: return transactions from last N days
+        If both specified, days takes precedence.
+        """
+        history = self.data.get("history", [])
+
+        if days is not None:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+            history = [
+                t for t in history
+                if datetime.fromisoformat(t["timestamp"]) >= cutoff
+            ]
+
+        if count is not None and days is None:
+            history = history[-count:]
+
+        return history
 
     def get_balance(self) -> float:
         """
@@ -110,29 +148,31 @@ class DebtTracker:
         """
         current = self.get_balance()
         if user_id == ALLOWED_USER_IDS[0]:
-            # User 0 owes more -> balance increases
             new_balance = current + amount
         else:
-            # User 1 owes more -> balance decreases
             new_balance = current - amount
-        self.data["balance"] = round(new_balance, 2)
+        new_balance = round(new_balance, 2)
+        self.data["balance"] = new_balance
+        self._add_history("owe", user_id, amount, new_balance)
         self._save()
 
-    def set_debt(self, debtor_id: int, amount: float):
+    def set_debt(self, debtor_id: int, amount: float, set_by_id: int):
         """
         Set the debt so that debtor_id owes the specified amount.
         """
         if debtor_id == ALLOWED_USER_IDS[0]:
-            # User 0 owes amount to User 1
-            self.data["balance"] = round(amount, 2)
+            new_balance = round(amount, 2)
         else:
-            # User 1 owes amount to User 0
-            self.data["balance"] = round(-amount, 2)
+            new_balance = round(-amount, 2)
+        self.data["balance"] = new_balance
+        self._add_history("set", set_by_id, amount, new_balance, note=f"Set <@{debtor_id}> to owe")
         self._save()
 
-    def clear_all(self):
+    def clear_all(self, cleared_by_id: int):
         """Clear all debts."""
+        old_balance = self.get_balance()
         self.data["balance"] = 0.0
+        self._add_history("clear", cleared_by_id, old_balance, 0.0, note="Cleared all debts")
         self._save()
 
     def get_debt_status(self) -> tuple[int | None, int | None, float]:
@@ -142,10 +182,8 @@ class DebtTracker:
         """
         balance = self.get_balance()
         if balance > 0:
-            # User 0 owes User 1
             return (ALLOWED_USER_IDS[0], ALLOWED_USER_IDS[1], balance)
         elif balance < 0:
-            # User 1 owes User 0
             return (ALLOWED_USER_IDS[1], ALLOWED_USER_IDS[0], abs(balance))
         else:
             return (None, None, 0.0)
@@ -273,7 +311,7 @@ async def add_owe(interaction: discord.Interaction, amount: str):
 @is_allowed_user()
 async def clear_debt(interaction: discord.Interaction):
     """Clear all debts."""
-    tracker.clear_all()
+    tracker.clear_all(interaction.user.id)
 
     embed = discord.Embed(
         title="Debts Cleared",
@@ -315,7 +353,7 @@ async def set_debt(interaction: discord.Interaction, user: discord.User, amount:
     old_debtor, old_creditor, old_amount = tracker.get_debt_status()
 
     # Set the new debt
-    tracker.set_debt(user.id, calculated_amount)
+    tracker.set_debt(user.id, calculated_amount, interaction.user.id)
 
     # Get new status
     new_debtor, new_creditor, new_amount = tracker.get_debt_status()
@@ -341,6 +379,65 @@ async def set_debt(interaction: discord.Interaction, user: discord.User, amount:
         embed.add_field(name="New Status", value=f"<@{new_debtor}> owes ${new_amount:.2f}", inline=True)
 
     embed.set_footer(text=f"Set by {interaction.user.display_name}")
+
+    await interaction.response.send_message(embed=embed)
+
+
+@bot.tree.command(name="history", description="View transaction history")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+@app_commands.describe(
+    count="Number of transactions to show (default: 10)",
+    days="Show transactions from the last X days (overrides count)"
+)
+@is_allowed_user()
+async def view_history(interaction: discord.Interaction, count: int = 10, days: int | None = None):
+    """View transaction history."""
+    if count < 1:
+        count = 10
+    if count > 50:
+        count = 50  # Cap at 50 to avoid huge embeds
+
+    if days is not None and days < 1:
+        days = None
+
+    history = tracker.get_history(count=count, days=days)
+
+    embed = discord.Embed(
+        title="Transaction History",
+        color=discord.Color.blurple()
+    )
+
+    if not history:
+        if days:
+            embed.description = f"No transactions in the last {days} day(s)."
+        else:
+            embed.description = "No transaction history yet."
+    else:
+        lines = []
+        for t in reversed(history):  # Show newest first
+            timestamp = datetime.fromisoformat(t["timestamp"])
+            date_str = f"<t:{int(timestamp.timestamp())}:R>"  # Discord relative timestamp
+
+            action = t["action"]
+            user_id = t["user_id"]
+            amount = t["amount"]
+            balance = t["balance_after"]
+
+            if action == "owe":
+                lines.append(f"{date_str} - <@{user_id}> owed **${amount:.2f}** (Balance: ${balance:.2f})")
+            elif action == "set":
+                lines.append(f"{date_str} - <@{user_id}> set debt to **${amount:.2f}** (Balance: ${balance:.2f})")
+            elif action == "clear":
+                lines.append(f"{date_str} - <@{user_id}> cleared all debts")
+
+        embed.description = "\n".join(lines)
+
+        # Add footer with filter info
+        if days:
+            embed.set_footer(text=f"Showing transactions from the last {days} day(s)")
+        else:
+            embed.set_footer(text=f"Showing last {len(history)} transaction(s)")
 
     await interaction.response.send_message(embed=embed)
 

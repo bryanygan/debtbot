@@ -5,6 +5,7 @@ A simple Discord bot for tracking debt between two friends. Works directly in yo
 ## Features
 
 - **Net balance tracking** - Single running total, not separate debts
+- **Transaction history** - Every transaction is recorded with timestamps
 - **Use in DMs** - Works in your DM conversation with your friend
 - **Math support** - Use expressions like `1.5+2.5+(3*6)` directly in commands
 - **Automatic offsetting** - When you owe money, it reduces what they owe you
@@ -18,6 +19,7 @@ A simple Discord bot for tracking debt between two friends. Works directly in yo
 | `/owe` | Add to your debt (offsets theirs) | `/owe 15` or `/owe 5.5+10+(2*3)` |
 | `/set_debt` | Set a user's debt to a specific amount | `/set_debt user:@friend amount:50` |
 | `/clear_debt` | Reset debt to $0 | `/clear_debt` |
+| `/history` | View transaction history | `/history` or `/history count:20` or `/history days:7` |
 
 ## How It Works
 
@@ -96,11 +98,16 @@ python bot.py
 1. Push this repository to GitHub
 2. Create a new project on [Railway](https://railway.app)
 3. Connect your GitHub repository
-4. Add the environment variable:
+4. Add environment variables:
    - `DISCORD_BOT_TOKEN` = your bot token
-5. Deploy - Railway will automatically detect the Python app
+   - `DATA_FILE` = `/data/debt_data.json`
+5. Create a **Volume** for persistent storage:
+   - Click **+ New** → **Volume**
+   - Set mount path to `/data`
+   - Attach to your service
+6. Deploy - Railway will automatically detect the Python app
 
-The bot uses a JSON file for storage which persists between deployments on Railway.
+The volume ensures your debt data and transaction history persist across deploys, restarts, and outages.
 
 ## Project Structure
 
