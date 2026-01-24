@@ -9,7 +9,7 @@ import re
 
 # Configuration
 TOKEN = os.getenv("DISCORD_BOT_TOKEN")
-ALLOWED_USER_IDS = {745694160002089130, 1108031578208219326}
+ALLOWED_USER_IDS = [745694160002089130, 1108031578208219326]  # List for consistent ordering
 DATA_FILE = os.getenv("DATA_FILE", "debt_data.json")
 
 # Safe math operations
@@ -64,7 +64,12 @@ def safe_eval_math(expr: str) -> float:
 
 
 class DebtTracker:
-    """Handles debt data persistence."""
+    """
+    Handles debt data persistence with net balance tracking.
+
+    Stores a single balance: positive means ALLOWED_USER_IDS[0] owes [1],
+    negative means [1] owes [0].
+    """
 
     def __init__(self, filepath: str):
         self.filepath = filepath
@@ -75,39 +80,75 @@ class DebtTracker:
         if os.path.exists(self.filepath):
             try:
                 with open(self.filepath, 'r') as f:
-                    return json.load(f)
+                    data = json.load(f)
+                    # Migrate old format if needed
+                    if "debts" in data and "balance" not in data:
+                        return {"balance": 0.0}
+                    return data
             except (json.JSONDecodeError, IOError):
-                return {"debts": {}}
-        return {"debts": {}}
+                return {"balance": 0.0}
+        return {"balance": 0.0}
 
     def _save(self):
         """Save debt data to file."""
         with open(self.filepath, 'w') as f:
             json.dump(self.data, f, indent=2)
 
-    def get_debt(self, user_id: int) -> float:
-        """Get how much a user owes."""
-        return self.data["debts"].get(str(user_id), 0.0)
+    def get_balance(self) -> float:
+        """
+        Get the current balance.
+        Positive = ALLOWED_USER_IDS[0] owes [1]
+        Negative = ALLOWED_USER_IDS[1] owes [0]
+        """
+        return self.data.get("balance", 0.0)
 
     def add_debt(self, user_id: int, amount: float):
-        """Add to a user's debt."""
-        current = self.get_debt(user_id)
-        self.data["debts"][str(user_id)] = round(current + amount, 2)
+        """
+        Add to a user's debt. This adjusts the net balance.
+        If user[0] owes more, balance increases.
+        If user[1] owes more, balance decreases.
+        """
+        current = self.get_balance()
+        if user_id == ALLOWED_USER_IDS[0]:
+            # User 0 owes more -> balance increases
+            new_balance = current + amount
+        else:
+            # User 1 owes more -> balance decreases
+            new_balance = current - amount
+        self.data["balance"] = round(new_balance, 2)
         self._save()
 
-    def set_debt(self, user_id: int, amount: float):
-        """Set a user's debt to a specific amount."""
-        self.data["debts"][str(user_id)] = round(amount, 2)
+    def set_debt(self, debtor_id: int, amount: float):
+        """
+        Set the debt so that debtor_id owes the specified amount.
+        """
+        if debtor_id == ALLOWED_USER_IDS[0]:
+            # User 0 owes amount to User 1
+            self.data["balance"] = round(amount, 2)
+        else:
+            # User 1 owes amount to User 0
+            self.data["balance"] = round(-amount, 2)
         self._save()
 
     def clear_all(self):
         """Clear all debts."""
-        self.data["debts"] = {}
+        self.data["balance"] = 0.0
         self._save()
 
-    def get_all_debts(self) -> dict:
-        """Get all debts."""
-        return self.data["debts"]
+    def get_debt_status(self) -> tuple[int | None, int | None, float]:
+        """
+        Returns (debtor_id, creditor_id, amount).
+        If no debt, returns (None, None, 0.0).
+        """
+        balance = self.get_balance()
+        if balance > 0:
+            # User 0 owes User 1
+            return (ALLOWED_USER_IDS[0], ALLOWED_USER_IDS[1], balance)
+        elif balance < 0:
+            # User 1 owes User 0
+            return (ALLOWED_USER_IDS[1], ALLOWED_USER_IDS[0], abs(balance))
+        else:
+            return (None, None, 0.0)
 
 
 # Bot setup
@@ -132,14 +173,6 @@ def is_allowed_user():
     return app_commands.check(predicate)
 
 
-def get_other_user_id(current_user_id: int) -> int:
-    """Get the other user's ID."""
-    for uid in ALLOWED_USER_IDS:
-        if uid != current_user_id:
-            return uid
-    return current_user_id
-
-
 @bot.event
 async def on_ready():
     print(f"Logged in as {bot.user} (ID: {bot.user.id})")
@@ -156,32 +189,19 @@ async def on_ready():
 @is_allowed_user()
 async def view_debt(interaction: discord.Interaction):
     """Display the current debt status."""
-    debts = tracker.get_all_debts()
+    debtor_id, creditor_id, amount = tracker.get_debt_status()
 
     embed = discord.Embed(
         title="Debt Tracker",
         color=discord.Color.blue()
     )
 
-    if not debts or all(v == 0 for v in debts.values()):
+    if amount == 0:
         embed.description = "No debts recorded. You're all square!"
         embed.color = discord.Color.green()
     else:
-        description_lines = []
-        for user_id_str, amount in debts.items():
-            if amount != 0:
-                user_id = int(user_id_str)
-                if amount > 0:
-                    description_lines.append(f"<@{user_id}> owes **${amount:.2f}**")
-                else:
-                    other_id = get_other_user_id(user_id)
-                    description_lines.append(f"<@{other_id}> owes <@{user_id}> **${abs(amount):.2f}**")
-
-        if description_lines:
-            embed.description = "\n".join(description_lines)
-        else:
-            embed.description = "No debts recorded. You're all square!"
-            embed.color = discord.Color.green()
+        embed.description = f"<@{debtor_id}> owes <@{creditor_id}> **${amount:.2f}**"
+        embed.color = discord.Color.orange()
 
     await interaction.response.send_message(embed=embed)
 
@@ -210,12 +230,18 @@ async def add_owe(interaction: discord.Interaction, amount: str):
         return
 
     user_id = interaction.user.id
-    old_debt = tracker.get_debt(user_id)
+
+    # Get old status for display
+    old_debtor, old_creditor, old_amount = tracker.get_debt_status()
+
+    # Add the debt
     tracker.add_debt(user_id, calculated_amount)
-    new_debt = tracker.get_debt(user_id)
+
+    # Get new status
+    new_debtor, new_creditor, new_amount = tracker.get_debt_status()
 
     embed = discord.Embed(
-        title="Debt Added",
+        title="Debt Updated",
         color=discord.Color.orange()
     )
 
@@ -223,8 +249,19 @@ async def add_owe(interaction: discord.Interaction, amount: str):
         embed.add_field(name="Calculation", value=f"`{amount}` = ${calculated_amount:.2f}", inline=False)
 
     embed.add_field(name="Added", value=f"${calculated_amount:.2f}", inline=True)
-    embed.add_field(name="Previous Debt", value=f"${old_debt:.2f}", inline=True)
-    embed.add_field(name="New Total", value=f"${new_debt:.2f}", inline=True)
+
+    # Show previous status
+    if old_amount == 0:
+        embed.add_field(name="Previous", value="All square", inline=True)
+    else:
+        embed.add_field(name="Previous", value=f"<@{old_debtor}> owed ${old_amount:.2f}", inline=True)
+
+    # Show new status
+    if new_amount == 0:
+        embed.add_field(name="New Status", value="All square!", inline=True)
+    else:
+        embed.add_field(name="New Status", value=f"<@{new_debtor}> owes ${new_amount:.2f}", inline=True)
+
     embed.set_footer(text=f"Added by {interaction.user.display_name}")
 
     await interaction.response.send_message(embed=embed)
@@ -240,7 +277,7 @@ async def clear_debt(interaction: discord.Interaction):
 
     embed = discord.Embed(
         title="Debts Cleared",
-        description="All debts have been reset to $0.00",
+        description="All debts have been reset. You're all square!",
         color=discord.Color.green()
     )
     embed.set_footer(text=f"Cleared by {interaction.user.display_name}")
@@ -274,8 +311,14 @@ async def set_debt(interaction: discord.Interaction, user: discord.User, amount:
         )
         return
 
-    old_debt = tracker.get_debt(user.id)
+    # Get old status
+    old_debtor, old_creditor, old_amount = tracker.get_debt_status()
+
+    # Set the new debt
     tracker.set_debt(user.id, calculated_amount)
+
+    # Get new status
+    new_debtor, new_creditor, new_amount = tracker.get_debt_status()
 
     embed = discord.Embed(
         title="Debt Set",
@@ -285,9 +328,18 @@ async def set_debt(interaction: discord.Interaction, user: discord.User, amount:
     if amount != str(calculated_amount):
         embed.add_field(name="Calculation", value=f"`{amount}` = ${calculated_amount:.2f}", inline=False)
 
-    embed.add_field(name="User", value=f"<@{user.id}>", inline=True)
-    embed.add_field(name="Previous Debt", value=f"${old_debt:.2f}", inline=True)
-    embed.add_field(name="New Debt", value=f"${calculated_amount:.2f}", inline=True)
+    # Show previous status
+    if old_amount == 0:
+        embed.add_field(name="Previous", value="All square", inline=True)
+    else:
+        embed.add_field(name="Previous", value=f"<@{old_debtor}> owed ${old_amount:.2f}", inline=True)
+
+    # Show new status
+    if new_amount == 0:
+        embed.add_field(name="New Status", value="All square!", inline=True)
+    else:
+        embed.add_field(name="New Status", value=f"<@{new_debtor}> owes ${new_amount:.2f}", inline=True)
+
     embed.set_footer(text=f"Set by {interaction.user.display_name}")
 
     await interaction.response.send_message(embed=embed)
