@@ -109,13 +109,25 @@ python bot.py
 
 The volume ensures your debt data and transaction history persist across deploys, restarts, and outages.
 
+### Changing Railway settings
+
+Build, start, restart and volume settings live in `.railway/railway.ts`. Pushing does not apply edits to that file; with an up-to-date Railway CLI (`railway upgrade`), run:
+
+```bash
+npm install --prefix .railway   # first time only
+railway config plan             # preview
+railway config apply            # apply to Railway
+```
+
+Keep the `data` volume in that file: it holds the debt history. Variables are managed in the Railway dashboard.
+
 ## Project Structure
 
 ```
 debtbot/
 ├── bot.py              # Main bot code
 ├── requirements.txt    # Python dependencies
-├── railway.json        # Railway deployment config
+├── .railway/railway.ts  # Railway deployment config
 ├── Procfile            # Process file for deployment
 ├── .env.example        # Example environment variables
 ├── .gitignore          # Git ignore rules

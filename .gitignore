@@ -15,3 +15,7 @@ venv/
 # IDE
 .vscode/
 .idea/
+
+# Railway config tooling
+node_modules/
+.railway/.cac-migration.json
